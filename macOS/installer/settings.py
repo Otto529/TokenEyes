@@ -1,0 +1,9 @@
+# From macOS/ after build.sh: dmgbuild -s installer/settings.py TokenEyes TokenEyes.dmg
+files = ["TokenEyes.app"]
+symlinks = {"Applications": "/Applications"}
+icon = "TokenEyes.icns"
+background = "installer/install.png"
+window_rect = ((200, 160), (660, 388))
+icon_locations = {"TokenEyes.app": (158, 203), "Applications": (502, 203)}
+icon_size = 116
+text_size = 14
