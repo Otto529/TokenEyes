@@ -1,0 +1,26 @@
+# macOS and build outputs
+.DS_Store
+._*
+*.app/
+*.dmg
+*.zip
+*.dSYM/
+.build/
+DerivedData/
+xcuserdata/
+.venv/
+__pycache__/
+
+# Local accounts, logs and backups
+.backups/
+.codex/
+auth.json
+Accounts/
+*.jsonl
+*.log
+*.sqlite*
+.env
+.env.*
+*.p12
+*.p8
+*.key
