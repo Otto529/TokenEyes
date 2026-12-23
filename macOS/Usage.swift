@@ -1,7 +1,7 @@
 import SwiftUI
 import Charts
 
-struct Tokens {
+struct Tokens: Decodable {
     var input = 0, output = 0, total = 0
     static func exact(_ count: Int) -> String {
         count.formatted() + " Tokens"
@@ -25,75 +25,26 @@ struct Tokens {
 }
 
 struct Usage {
-    typealias Object = [String: Any]
     var email = "账号信息不可用"
     var days: [Date: [String: Tokens]] = [:]
+    var byModel: [Date: [String: [String: Tokens]]] = [:]
     var incomplete = false
+    var buddyCalls: [BuddyCall] = []
+
+    func models(in range: Range<Date>) -> [String: Tokens] {
+        var sums = [String: Tokens]()
+        for (day, projects) in byModel where range.contains(day) {
+            for models in projects.values { sums.merge(models, uniquingKeysWith: +) }
+        }
+        return sums
+    }
 
     static let local = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-    struct Identity: Equatable {
-        let account, user, email: String
-    }
-    static func identity(_ root: URL) -> Identity? {
-        guard let data = try? Data(contentsOf: root.appendingPathComponent("auth.json")),
-              let auth = try? JSONSerialization.jsonObject(with: data) as? Object,
-              let tokens = auth["tokens"] as? Object, let account = tokens["account_id"] as? String,
-              let jwt = tokens["id_token"] as? String, jwt.split(separator: ".").count == 3 else { return nil }
-        var part = String(jwt.split(separator: ".")[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while part.count % 4 != 0 { part += "=" }
-        guard let bytes = Data(base64Encoded: part),
-              let claims = try? JSONSerialization.jsonObject(with: bytes) as? Object,
-              let identity = claims["https://api.openai.com/auth"] as? Object,
-              let user = identity["chatgpt_user_id"] as? String,
-              let email = claims["email"] as? String else { return nil }
-        return Identity(account: account, user: user, email: email)
-    }
-
-    static func read(home: URL = local) -> Usage {
-        guard let identity = identity(home) else { return Usage(incomplete: true) }
-        let account = identity.account, user = identity.user
-        var result = Usage(email: identity.email)
-        let root = local
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions.insert(.withFractionalSeconds)
-        let seconds = ISO8601DateFormatter()
-        var seen = Set<String>()
-        for folder in ["sessions", "archived_sessions"] {
-            guard let files = FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil) else { continue }
-            for case let file as URL in files where file.pathExtension == "jsonl" {
-                guard let contents = try? String(contentsOf: file, encoding: .utf8) else { result.incomplete = true; continue }
-                var previous = Tokens()
-                var project: String?
-                for line in contents.split(separator: "\n") {
-                    guard project == nil || line.contains("\"token_count\"") else { continue }
-                    guard let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? Object,
-                          let p = event["payload"] as? Object else { result.incomplete = true; continue }
-                    if project == nil {
-                        guard event["type"] as? String == "session_meta",
-                              p["creator_account_id"] as? String == account,
-                              p["creator_user_id"] as? String == user,
-                              let id = p["id"] as? String, seen.insert(id).inserted else { break }
-                        project = p["cwd"] as? String ?? "未知目录"
-                        continue
-                    }
-                    guard let project, p["type"] as? String == "token_count",
-                          let info = p["info"] as? Object, let counts = info["total_token_usage"] as? [String:Int],
-                          let input = counts["input_tokens"], let output = counts["output_tokens"], let total = counts["total_tokens"],
-                          let stamp = event["timestamp"] as? String, let date = formatter.date(from: stamp) ?? seconds.date(from: stamp) else { continue }
-                    if total < previous.total { previous = Tokens() }
-                    let delta = Tokens(input: max(0,input-previous.input), output: max(0,output-previous.output), total: total-previous.total)
-                    previous = Tokens(input: input, output: output, total: total)
-                    let day = Calendar.current.startOfDay(for: date)
-                    result.days[day, default: [:]][project] = (result.days[day]?[project] ?? Tokens()) + delta
-                }
-            }
-        }
-        return result
-    }
-
     func scoped(to path: String?) -> Usage {
         guard let path else { return self }
         var result = self
+        result.buddyCalls = buddyCalls.filter { $0.project == path }
+        result.byModel = byModel.compactMapValues { values in values[path].map { [path: $0] } }
         result.days = days.compactMapValues { values in values[path].map { [path: $0] } }
         return result
     }
@@ -132,9 +83,16 @@ private extension NSColor {
 }
 
 final class UsageFilters: ObservableObject {
-    @Published var period = 7
+    @Published var hoveredDay: Date?
+    @Published var selectedDay: Date?
+    @Published var period = 7 { didSet { clearBar() } }
     @Published var expanded = false
-    @Published var selected: String?
+    @Published var selected: String? { didSet { clearBar() } }
+
+    private func clearBar() {
+        hoveredDay = nil
+        selectedDay = nil
+    }
 
     func visibleProjects(_ paths: [String], compact: Bool) -> [String] {
         guard compact, !expanded, paths.count > 3 else { return paths }
@@ -191,6 +149,35 @@ struct Home: View {
         }
     }
 
+    private var models: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("AI 模型").font(.caption.bold()).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).padding(.bottom, 4)
+            ForEach(dashboard.enabled, id: \.self) { item in
+                Button { dashboard.choose(item) } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: item.symbol).frame(width: 17)
+                        Text(item.rawValue).fontWeight(.medium)
+                        Spacer(minLength: 2)
+                        Text(item.tool).font(.caption).foregroundStyle(.secondary)
+                    }.padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).selectionGlass(item == dashboard.source)
+                .disabled(dashboard.signingIn)
+            }
+            Menu {
+                ForEach(AISource.allCases.filter { $0 != .chatGPT }, id: \.self) { item in
+                    Button { dashboard.choose(item) } label: {
+                        Label(item.rawValue + " · " + item.tool, systemImage: dashboard.enabled.contains(item) ? "checkmark" : item.symbol)
+                    }.disabled(dashboard.enabled.contains(item))
+                }
+            } label: {
+                Text("添加+").fontWeight(.medium).padding(.leading, 10)
+            }.menuStyle(.borderlessButton).fixedSize().padding(.vertical, 5)
+                .disabled(dashboard.signingIn)
+        }
+    }
+
     @ViewBuilder private func navigation(_ projects: [String: Tokens], selected: String?) -> some View {
         let title = Text("项目 · 累计 Token").font(.caption.bold()).foregroundStyle(.secondary)
         if compact {
@@ -206,16 +193,22 @@ struct Home: View {
                 projectList(projects, selected: selected)
             }.surface(7)
         } else {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 Label("TokenEyes", systemImage: "eye.fill")
                     .font(.title2.bold()).padding(.horizontal, 10)
-                overview(selected: selected)
-                title.padding(.horizontal, 10).padding(.top, 8)
+                models
+                Divider()
+                title.padding(.horizontal, 10)
                 ScrollView {
-                    projectList(projects, selected: selected).padding(.vertical, 3)
+                    VStack(spacing: 5) {
+                        overview(selected: selected)
+                        projectList(projects, selected: selected)
+                    }.padding(.vertical, 3)
                 }
+                Divider()
+                SidebarFooter()
             }
-            .padding(.horizontal, 12).padding(.vertical, 24)
+            .padding(.horizontal, 12).padding(.top, 20).padding(.bottom, 14)
             .frame(width: 218).background(Color(nsColor: .sectionGray))
         }
     }
@@ -250,10 +243,25 @@ struct Home: View {
                     .accessibilityElement(children: .combine)
                 }
             }
+        } else if dashboard.source == .workBuddy && !dashboard.usage.buddyCalls.isEmpty {
+            EmptyView()
         } else if dashboard.loading {
-            ProgressView("正在查询 Codex…").frame(height: 140)
-        } else {
+            ProgressView("正在查询 " + dashboard.source.tool + "…").frame(height: 100)
+        } else if dashboard.source == .chatGPT {
             Text(dashboard.limits == nil ? "查询失败，请检查网络和 Codex 登录状态" : "当前账号未提供额度").frame(height: 140)
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                Label(dashboard.source.tool + " · 本机用量", systemImage: dashboard.source.symbol).font(.headline)
+                if dashboard.usage.days.isEmpty {
+                    Text(dashboard.usage.incomplete ? "部分会话无法读取，请检查日志格式或访问权限。" : dashboard.source.noHistory)
+                }
+                if dashboard.source != .workBuddy {
+                    Text(dashboard.source == .claude
+                         ? "订阅额度请在 Claude Code 中输入 /usage 查看。"
+                         : "暂未获取额度。请确认 Antigravity CLI 已登录，并支持 agy usage --json。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).surface(compact ? 10 : 16)
         }
     }
 
@@ -280,7 +288,11 @@ struct Home: View {
                     VStack(spacing: compact ? 8 : 14) {
                         quota
                         if compact { navigation(projects, selected: selected) }
-                        Statistics(wide: !compact, usage: dashboard.usage.scoped(to: selected), filters: filters)
+                        if dashboard.source == .chatGPT || !dashboard.usage.days.isEmpty {
+                            Statistics(wide: !compact, usage: dashboard.usage.scoped(to: selected), filters: filters, source: dashboard.source)
+                        } else if dashboard.limits != nil && !dashboard.loading {
+                            Text(dashboard.source.noHistory).foregroundStyle(.secondary)
+                        }
                     }.padding(.vertical, 2).padding(.horizontal, compact ? 4 : 0)
                 }.frame(height: compact ? dashboard.bodyHeight : nil)
                 Divider()
@@ -295,9 +307,11 @@ struct Home: View {
 struct TokenHover: NSViewRepresentable {
     let text: String
     var day: Date?
+    var filters: UsageFilters?
 
     final class Target: NSView {
         var day: Date?
+        weak var filters: UsageFilters?
         var text = "" {
             didSet { if text != oldValue, tip != nil { show() } }
         }
@@ -334,6 +348,7 @@ struct TokenHover: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
+            if let filters { filters.selectedDay = filters.selectedDay == day ? nil : day }
             show()
         }
 
@@ -348,11 +363,18 @@ struct TokenHover: NSViewRepresentable {
                 return forward ? date > day : date < day
             }.min { abs($0.day!.timeIntervalSince(day)) < abs($1.day!.timeIntervalSince(day)) } ?? self
             window.makeFirstResponder(next)
+            filters?.selectedDay = next.day
             next.show()
         }
 
-        override func mouseEntered(with event: NSEvent) { if tip == nil { show() } }
-        override func mouseExited(with event: NSEvent) { hide() }
+        override func mouseEntered(with event: NSEvent) {
+            filters?.hoveredDay = day
+            if tip == nil { show() }
+        }
+        override func mouseExited(with event: NSEvent) {
+            if filters?.hoveredDay == day { filters?.hoveredDay = nil }
+            hide()
+        }
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             hide()
             super.viewWillMove(toWindow: newWindow)
@@ -400,6 +422,7 @@ struct TokenHover: NSViewRepresentable {
     }
 
     func updateNSView(_ view: Target, context: Context) {
+        view.filters = filters
         view.day = day
         view.text = text
     }
@@ -420,7 +443,18 @@ struct Statistics: View {
     let wide: Bool
     let usage: Usage
     @ObservedObject var filters: UsageFilters
+    let source: AISource
     @Environment(\.colorScheme) private var scheme
+
+    static func barColor(_ scheme: ColorScheme, selected: Bool, hovered: Bool) -> Color {
+        let blue300 = Color(.sRGB, red: 147/255, green: 197/255, blue: 253/255)
+        let blue400 = Color(.sRGB, red: 96/255, green: 165/255, blue: 250/255)
+        let blue500 = Color(.sRGB, red: 59/255, green: 130/255, blue: 246/255)
+        let blue600 = Color(.sRGB, red: 37/255, green: 99/255, blue: 235/255)
+        if scheme == .dark { return selected ? blue300 : hovered ? blue400 : blue500 }
+        return selected ? blue600 : hovered ? blue500 : blue400
+    }
+
     var inputColor: Color { scheme == .dark ? .mint : Color(red: 0, green: 0.42, blue: 0.35) }
     var violet: Color { scheme == .dark ? Color(red: 0.74, green: 0.66, blue: 1) : .indigo }
     func summary(_ title: String, _ value: Tokens) -> some View {
@@ -434,24 +468,18 @@ struct Statistics: View {
     }
     func trend(since start: Date, until end: Date) -> some View {
         let days = usage.days.filter { $0.key >= start && $0.key < end }.mapValues { $0.values.reduce(Tokens(), +) }
-        let peak = days.values.map { $0.input + $0.output }.max() ?? 0
+        let peak = days.values.map(\.total).max() ?? 0
         let intervals = wide ? 4 : 2
         let raw = max(1, Double(peak) / Double(intervals))
         let unit = pow(10.0, floor(log10(raw)))
         let step = Int(ceil(raw / unit) * unit)
         let ticks = (0...intervals).map { $0 * step }
-        let ink: Color = scheme == .dark ? .white : .black
-
         let dates = days.keys.sorted()
+        let radius: CGFloat = wide ? 5 : 3
         return Chart(dates, id: \.self) { day in
-            let value = days[day]!
-            BarMark(x: .value("日期", day, unit: .day), y: .value("输入", value.input))
-                .foregroundStyle(ink)
-            if value.output > 0 {
-                BarMark(x: .value("日期", day, unit: .day), y: .value("输出", value.output))
-                    .foregroundStyle(scheme == .dark ? Color.black : Color.white)
-                    .shadow(color: ink.opacity(0.8), radius: 0.8)
-            }
+            BarMark(x: .value("日期", day, unit: .day), y: .value("Token", days[day]!.total), width: .ratio(0.68))
+                .foregroundStyle(Self.barColor(scheme, selected: filters.selectedDay == day, hovered: filters.hoveredDay == day))
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius))
         }
         .chartXScale(domain: start...end)
         .chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) { _ in AxisValueLabel(format: .dateTime.month().day()) } }
@@ -466,7 +494,7 @@ struct Statistics: View {
                     ForEach(dates, id: \.self) { day in
                         if let next = Calendar.current.date(byAdding: .day, value: 1, to: day),
                            let left = proxy.position(forX: day), let right = proxy.position(forX: next) {
-                            TokenHover(text: days[day]!.dailyDetail(day), day: day)
+                            TokenHover(text: days[day]!.dailyDetail(day), day: day, filters: filters)
                                 .frame(width: right - left, height: plot.height)
                                 .position(x: plot.minX + (left + right) / 2, y: plot.midY)
                         }
@@ -485,6 +513,73 @@ struct Statistics: View {
         .frame(height: wide ? 165 : 78)
     }
 
+    private func buddySummary(_ latest: BuddyCall) -> some View {
+        VStack(alignment: .leading, spacing: wide ? 10 : 6) {
+            HStack {
+                Label("最近会话 · " + latest.model, systemImage: "briefcase").font(.headline).lineLimit(1)
+                Spacer()
+                if let reset = latest.reset {
+                    Text(reset > Date() ? "模型重置 " + timestamp(reset) : "已过记录的重置时间")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize()
+                }
+            }
+            if let context = latest.context {
+                let fraction = Double(context.used) / Double(context.size)
+                HStack {
+                    Text("上下文占用 " + percent(fraction * 100))
+                    Spacer()
+                    tokenNumber(context.used)
+                    Text("/").foregroundStyle(.secondary)
+                    tokenNumber(context.size)
+                }.monospacedDigit()
+                ProgressView(value: min(1, fraction)).tint(.secondary).controlSize(.small)
+            }
+        }.surface(wide ? 16 : 9)
+    }
+
+    @ViewBuilder private func modelBreakdown(in period: Range<Date>) -> some View {
+        let selected = filters.selectedDay.flatMap { period.contains($0) && usage.days[$0] != nil ? $0 : nil }
+        let range = selected.map { $0..<Calendar.current.date(byAdding: .day, value: 1, to: $0)! } ?? period
+        let models = usage.models(in: range)
+        let names = models.keys.sorted { a, b in
+            let left = models[a]!.total, right = models[b]!.total
+            return left == right ? a < b : left > right
+        }
+        let charges = Dictionary(grouping: usage.buddyCalls.filter { range.contains($0.date) }, by: \.model)
+        if !names.isEmpty {
+            Divider()
+            Grid(horizontalSpacing: wide ? 24 : 12, verticalSpacing: wide ? 9 : 5) {
+                GridRow {
+                    HStack {
+                        Text("模型用量")
+                        if let selected {
+                            Button { filters.selectedDay = nil } label: {
+                                HStack(spacing: 4) {
+                                    Text(selected.formatted(.dateTime.month().day()))
+                                    Image(systemName: "xmark.circle.fill")
+                                }
+                            }.buttonStyle(.plain).help("查看整个时段")
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).gridColumnAlignment(.leading)
+                    Text("Token").gridColumnAlignment(.trailing)
+                    if source == .workBuddy { Text("消耗积分").gridColumnAlignment(.trailing) }
+                }.font(.caption).foregroundStyle(.secondary)
+                ForEach(names, id: \.self) { name in
+                    GridRow {
+                        Text(name).lineLimit(1).truncationMode(.middle).help(name)
+                        projectNumber(models[name]!)
+                        if source == .workBuddy {
+                            let calls = charges[name] ?? []
+                            let credits = calls.compactMap(\.credit)
+                            Text(!calls.isEmpty && credits.count == calls.count ? credits.reduce(0, +).formatted(.number.precision(.fractionLength(0...6))) : "未知")
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
@@ -493,6 +588,9 @@ struct Statistics: View {
         let range = usage.projects(since: start)
         let end = calendar.date(byAdding: .day, value: 1, to: today)!
         VStack(alignment: .leading, spacing: wide ? 14 : 6) {
+            if let latest = usage.buddyCalls.max(by: { $0.date < $1.date }) {
+                buddySummary(latest)
+            }
             HStack(spacing: wide ? 12 : 6) {
                 summary("今日用量", (usage.days[today] ?? [:]).values.reduce(Tokens(), +)).surface(wide ? 16 : 8)
                 summary(filters.period == 0 ? "全部时段" : "近 \(filters.period) 天", range.values.reduce(Tokens(), +)).surface(wide ? 16 : 8)
@@ -510,8 +608,10 @@ struct Statistics: View {
                     }
                 }
                 trend(since: start, until: end)
+                    .onDisappear { filters.hoveredDay = nil }
+                modelBreakdown(in: start..<end)
             }.surface(wide ? 16 : 9)
-            Text("仅统计本机可匹配的 Codex 会话，输入含缓存。总量采用日志记录值。").font(.caption).foregroundStyle(.secondary)
+            Text(source == .chatGPT ? "仅统计本机可匹配的 Codex 会话，输入含缓存。总量采用日志记录值。" : "仅统计本机 " + source.tool + " 记录，输入含缓存。可能包含多个账号的用量。").font(.caption).foregroundStyle(.secondary)
             if usage.incomplete { Text("部分记录读取失败，统计可能不完整").foregroundStyle(.orange) }
         }
     }

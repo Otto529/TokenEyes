@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 
 struct Limits: Decodable {
     struct Window: Decodable {
@@ -27,7 +28,7 @@ struct Limits: Decodable {
 enum QueryError: Error { case unavailable }
 func codex(_ command: String, home: URL) -> Process {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+    process.executableURL = URL(fileURLWithPath: Core.codexCLI)
     process.arguments = [command]
     var environment = ProcessInfo.processInfo.environment
     environment["CODEX_HOME"] = home.path
@@ -36,43 +37,6 @@ func codex(_ command: String, home: URL) -> Process {
     if home != Usage.local { process.arguments! += ["-c", "cli_auth_credentials_store=\"file\""] }
     process.standardError = FileHandle.nullDevice
     return process
-}
-
-func query(home: URL = Usage.local) throws -> Limits {
-    let process = codex("app-server", home: home), input = Pipe(), output = Pipe()
-    process.standardInput = input
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    defer { if process.isRunning { process.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 25) {
-        if process.isRunning { process.terminate() }
-    }
-    let requests = [
-        #"{"id":0,"method":"initialize","params":{"clientInfo":{"name":"tokeneyes","version":"1"}}}"#,
-        #"{"method":"initialized","params":{}}"# + "\n" +
-        #"{"id":1,"method":"account/rateLimits/read","params":{}}"#
-    ]
-    var buffer = Data()
-    for (id, request) in requests.enumerated() {
-        try input.fileHandleForWriting.write(contentsOf: Data((request + "\n").utf8))
-        while true {
-            while !buffer.contains(10) {
-                let bytes = output.fileHandleForReading.availableData
-                guard !bytes.isEmpty else { throw QueryError.unavailable }
-                buffer.append(bytes)
-            }
-            let line = buffer.prefix(while: { $0 != 10 })
-            buffer.removeFirst(line.count + 1)
-            let message = try JSONSerialization.jsonObject(with: line) as? [String:Any]
-            guard message?["id"] as? Int == id else { continue }
-            guard let result = message?["result"] as? [String:Any] else { throw QueryError.unavailable }
-            if id == 0 { break }
-            guard let limits = result["rateLimits"] as? [String:Any] else { throw QueryError.unavailable }
-            return try JSONDecoder().decode(Limits.self, from: JSONSerialization.data(withJSONObject: limits))
-        }
-    }
-    throw QueryError.unavailable
 }
 
 func percent(_ value: Double) -> String {
@@ -87,6 +51,9 @@ func timestamp(_ date: Date) -> String {
 import SwiftUI
 
 struct Dashboard: View {
+    let source: AISource
+    let enabled: [AISource]
+    let choose: (AISource) -> Void
     let bodyHeight: CGFloat
     let usage: Usage
     let limits: Limits?
@@ -111,14 +78,23 @@ struct Dashboard: View {
     }
 
     @ViewBuilder func header(home: Bool) -> some View {
-            HStack {
-                if !home { Image(systemName: "eye.fill").font(.title2) }
+        HStack {
+            if !home {
+                Menu {
+                    ForEach(enabled, id: \.self) { item in
+                        Button(item.menuName) { choose(item) }.disabled(item == source || signingIn)
+                    }
+                } label: {
+                    Image(systemName: source.symbol)
+                }.fixedSize().menuStyle(.borderlessButton).help("切换 AI 模型")
+            }
+            if source == .chatGPT {
                 Menu {
                     ForEach(accounts, id: \.self) { home in
                         Button {
                             select(home)
                         } label: {
-                            let name = Usage.identity(home)?.email ?? "未登录"
+                            let name = Core.email(home) ?? "未登录"
                             Label(name + (home == Usage.local ? " · 本机 Codex" : ""), systemImage: home == current ? "checkmark" : "person")
                         }.disabled(loading || signingIn || home == current)
                     }
@@ -127,11 +103,14 @@ struct Dashboard: View {
                 } label: {
                     Text(usage.email).font(.headline).lineLimit(1).truncationMode(.middle)
                 }.menuStyle(.borderlessButton).help("切换 TokenEyes 账号")
-                Spacer()
-                Text("Codex " + (limits?.planType?.capitalized ?? ""))
-                    .font(.callout.bold()).padding(.horizontal, 12).padding(.vertical, 6)
-                    .glassEffect(.regular.tint(.mint.opacity(0.14)), in: Capsule())
-                if !home {
+            } else {
+                Text(source.rawValue).font(.headline)
+            }
+            Spacer()
+            Text([source.tool, limits?.planType?.capitalized].compactMap { $0 }.joined(separator: " "))
+                .font(.callout.bold()).padding(.horizontal, 12).padding(.vertical, 6)
+                .glassEffect(.regular.tint(.mint.opacity(0.14)), in: Capsule())
+            if !home {
                 Button(action: openHome) { Label("主页", systemImage: "macwindow") }
                     .buttonStyle(.glass).help("打开主窗口")
                 Button(action: minimize) {
@@ -140,9 +119,9 @@ struct Dashboard: View {
                 }
                 .buttonStyle(.plain).help("最小化到菜单栏")
                 .accessibilityLabel("最小化到菜单栏").keyboardShortcut("m")
-                }
             }
-            if let message { Text(message).font(.caption).foregroundStyle(.orange) }
+        }
+        if let message { Text(message).font(.caption).foregroundStyle(.orange) }
     }
 
     var footer: some View {
@@ -191,6 +170,12 @@ struct Dashboard: View {
 @MainActor final class Monitor: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var appearanceObservation: NSKeyValueObservation?
+    private(set) var source = UserDefaults.standard.string(forKey: "source").flatMap(AISource.init) ?? .chatGPT
+    private var enabled: [AISource] {
+        let saved = UserDefaults.standard.stringArray(forKey: "sources") ?? []
+        return AISource.allCases.filter { $0 == .chatGPT || $0 == source || saved.contains($0.rawValue) }
+    }
+    private var requestID = UUID()
     var filters = UsageFilters()
     var usage = Usage()
     var loading = false
@@ -224,6 +209,9 @@ struct Dashboard: View {
         NSApp.mainMenu = bar
         NSApp.windowsMenu = windows
 
+        Updates.shared.checkIfDue()
+        Timer.scheduledTimer(timeInterval: 3600, target: Updates.shared,
+                             selector: #selector(Updates.checkIfDue), userInfo: nil, repeats: true)
         refresh()
         showHome()
         Timer.scheduledTimer(timeInterval: 300, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
@@ -244,17 +232,26 @@ struct Dashboard: View {
     var message: String?
     var accounts: [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(at: profiles, includingPropertiesForKeys: nil)) ?? []
-        return [Usage.local] + files.filter { UUID(uuidString: $0.lastPathComponent) != nil && Usage.identity($0) != nil }
+        return [Usage.local] + files.filter { UUID(uuidString: $0.lastPathComponent) != nil && Core.email($0) != nil }
+    }
+
+    func choose(_ next: AISource) {
+        guard next != source, loginProcess == nil else { return }
+        source = next
+        UserDefaults.standard.set(enabled.map(\.rawValue), forKey: "sources")
+        UserDefaults.standard.set(next.rawValue, forKey: "source")
+        select(current)
     }
 
     func select(_ home: URL) {
-        guard !loading, loginProcess == nil else { return }
+        guard loginProcess == nil else { return }
         current = home
+        loading = false
         filters = UsageFilters()
         message = nil
         limits = nil
         updated = nil
-        usage = Usage(email: Usage.identity(home)?.email ?? "未登录")
+        usage = source == .chatGPT ? Usage(email: Core.email(home) ?? "未登录") : Usage()
         refresh()
     }
 
@@ -272,7 +269,7 @@ struct Dashboard: View {
             Task { @MainActor in
                 guard let self else { return }
                 self.loginProcess = nil
-                if finished.terminationStatus == 0, Usage.identity(home) != nil {
+                if finished.terminationStatus == 0, Core.email(home) != nil {
                     self.select(home)
                 } else {
                     self.message = "登录已取消或失败，原账号未变"
@@ -291,17 +288,15 @@ struct Dashboard: View {
 
     @objc func refresh() {
         guard !loading, loginProcess == nil else { return }
-        let home = current
+        let home = current, active = source, id = UUID()
+        requestID = id
         loading = true
         render()
         Task {
-            (limits, usage) = await Task.detached { () -> (Limits?, Usage) in
-                let before = Usage.identity(home)
-                let result = try? query(home: home)
-                let history = Usage.read(home: home)
-                guard before == Usage.identity(home) else { return (nil, Usage(incomplete: true)) }
-                return (result, history) }.value
-            updated = limits == nil ? nil : Date()
+            let snapshot = await Task.detached { active.read(account: home) }.value
+            guard requestID == id else { return }
+            (limits, usage) = snapshot
+            updated = limits != nil || !usage.days.isEmpty ? Date() : nil
             loading = false
             render()
         }
@@ -352,12 +347,13 @@ struct Dashboard: View {
         button.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "TokenEyes")
         button.target = self
         button.action = #selector(toggle)
-        button.title = limits?.windows.first.map { " " + percent($0.remaining) } ?? (loading ? " …" : " !")
-        button.toolTip = limits?.windows.first.map { $0.label + "额度剩余" }
+        button.title = limits?.windows.first.map { " " + percent($0.remaining) } ?? (loading ? " …" : source == .chatGPT ? " !" : " " + source.menuName)
+        button.toolTip = source.tool + (limits?.windows.first.map { " · " + $0.label + "额度剩余" } ?? " · 用量概览")
         let screen = button.window?.screen ?? NSScreen.main
         let available = screen.map { min($0.visibleFrame.maxY, $0.frame.maxY - $0.safeAreaInsets.top) - $0.visibleFrame.minY } ?? 760
-        let dashboard = Dashboard(bodyHeight: min(610, max(200, available - 140)), usage: usage, limits: limits, updated: updated, loading: loading,
-            accounts: accounts, current: current, signingIn: loginProcess != nil, message: message,
+        let dashboard = Dashboard(source: source, enabled: enabled, choose: { [weak self] in self?.choose($0) },
+            bodyHeight: min(610, max(200, available - 140)), usage: usage, limits: limits, updated: updated, loading: loading,
+            accounts: source == .chatGPT ? accounts : [], current: current, signingIn: loginProcess != nil, message: message,
             select: { [weak self] in self?.select($0) }, login: { [weak self] in self?.login() },
             openHome: { [weak self] in self?.showHome() },
             minimize: { [weak self] in self?.popover.performClose(nil) },
@@ -387,36 +383,92 @@ if CommandLine.arguments.contains("--check") {
     precondition(Tokens.display(1_000_000_000) == "1B")
     let detail = Tokens(input: 1_250_001, output: 35, total: 1_250_036).dailyDetail(Date())
     precondition(detail.contains(Tokens.exact(1_250_036)) && detail.contains(1_250_001.formatted()) && detail.contains("35"))
-    let sample = Usage(days: [Date(): ["A": Tokens(total: 7), "B": Tokens(total: 11)]])
+    let today = Calendar.current.startOfDay(for: Date())
+    let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: today)!
+    let allTime = Date.distantPast..<Date.distantFuture
+    let sample = Usage(days: [yesterday: ["A": Tokens(total: 3)], today: ["A": Tokens(total: 4), "B": Tokens(total: 11)]],
+                       byModel: [yesterday: ["A": ["one": Tokens(total: 3)]],
+                                 today: ["A": ["未知模型": Tokens(total: 4)], "B": ["one": Tokens(total: 11)]]])
+    precondition(sample.models(in: allTime)["one"]?.total == 14)
+    precondition(sample.models(in: yesterday..<today)["one"]?.total == 3)
+    precondition(sample.scoped(to: "A").models(in: allTime)["未知模型"]?.total == 4)
     precondition(sample.scoped(to: nil).projects(since: .distantPast).count == 2)
     precondition(sample.scoped(to: "A").projects(since: .distantPast).values.reduce(Tokens(), +).total == 7)
     precondition(sample.scoped(to: "missing").days.isEmpty)
     let filters = UsageFilters()
+    filters.selectedDay = today
+    filters.hoveredDay = yesterday
+    filters.period = 30
+    precondition(filters.selectedDay == nil && filters.hoveredDay == nil)
+    filters.selectedDay = today
     filters.selected = "D"
+    precondition(filters.selectedDay == nil)
     let paths = ["A", "B", "C", "D"]
     precondition(filters.visibleProjects(paths, compact: true) == ["A", "B", "D"])
     precondition(filters.visibleProjects(paths, compact: false) == paths)
     filters.expanded = true
     precondition(filters.visibleProjects(paths, compact: true) == paths)
     let isolated = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: isolated, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: isolated) }
+    let claude = isolated.appendingPathComponent(".claude/projects/test/a.jsonl")
+    let gemini = isolated.appendingPathComponent(".gemini/antigravity-ide/brain/session/.system_generated/logs/transcript.jsonl")
+    for file in [claude, gemini] {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    }
+    let message = #"{"type":"assistant","timestamp":"2026-02-10T10:30:00.000Z","cwd":"/demo","message":{"id":"msg","model":"claude-test","usage":{"input_tokens":10,"cache_read_input_tokens":20,"cache_creation_input_tokens":3,"output_tokens":7}}}"#
+    try [message, message].joined(separator: "\n").write(to: claude, atomically: true, encoding: .utf8)
+    let step = #"{"type":"PLANNER_RESPONSE","model":"gemini-test","created_at":"2026-02-10T10:30:00Z","step_index":1,"input_tokens":20,"cache_read_tokens":30,"output_tokens":4}"#
+    let other = step.replacingOccurrences(of: "gemini-test", with: "other").replacingOccurrences(of: "20,", with: "99,")
+    try [step, step, other].joined(separator: "\n").write(to: gemini, atomically: true, encoding: .utf8)
+    let claudeUsage = Core.read("claude", home: isolated).1
+    let geminiUsage = Core.read("gemini", home: isolated).1
+    precondition(claudeUsage.models(in: allTime)["claude-test"]?.total == 40)
+    precondition(geminiUsage.models(in: allTime)["gemini-test"]?.total == 54)
+    let claudeTotals = claudeUsage.projects(since: .distantPast)
+    let geminiTotals = geminiUsage.projects(since: .distantPast)
+    precondition(claudeTotals["/demo"]?.total == 40 && geminiTotals["会话 session"]?.total == 54)
+    let buddy = isolated.appendingPathComponent(".workbuddy/projects/demo/session.jsonl")
+    try FileManager.default.createDirectory(at: buddy.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let reply = #"{"id":"m1","type":"message","role":"assistant","timestamp":1797975624235,"sessionId":"s","cwd":"/demo","providerData":{"conversationRequestId":"req","requestModelName":"Flash","usage":{"inputTokens":30,"outputTokens":5,"totalTokens":35},"rawUsage":{"credit":0,"original_credit":0.59,"quota":{"reset_at":"1798062018"}}},"message":{"usage":{"total_tokens":35}}}"#
+    let copy = reply.replacingOccurrences(of: #""sessionId":"s""#, with: #""sessionId":"copy""#)
+    try copy.write(to: buddy.deletingLastPathComponent().appendingPathComponent("a-copy.jsonl"), atomically: true, encoding: .utf8)
+    let second = reply.replacingOccurrences(of: "m1", with: "m2")
+    try [reply, reply, second].joined(separator: "\n").write(to: buddy, atomically: true, encoding: .utf8)
+    let localBuddy = Core.read("workbuddy", home: isolated).1
+    precondition(localBuddy.models(in: allTime)["Flash"]?.total == 70)
+    precondition(localBuddy.buddyCalls.count == 2 && localBuddy.buddyCalls.first?.credit == 0)
+    precondition(localBuddy.buddyCalls.first?.reset?.timeIntervalSince1970 == 1798062018)
+    precondition(localBuddy.scoped(to: "/other").buddyCalls.isEmpty && localBuddy.projects(since: .distantPast)["/demo"]?.total == 70)
+    let dbPath = isolated.appendingPathComponent(".workbuddy/workbuddy.db").path
+    precondition(!FileManager.default.fileExists(atPath: dbPath))
+    var db: OpaquePointer?
+    precondition(sqlite3_open(dbPath, &db) == SQLITE_OK)
+    let fixture = #"CREATE TABLE session_usage(session_id,used,size,credit_json); INSERT INTO session_usage VALUES('s',30,300,'{"req":0.75}')"#
+    precondition(sqlite3_exec(db, fixture, nil, nil, nil) == SQLITE_OK)
+    sqlite3_close(db)
+    let billed = Core.read("workbuddy", home: isolated).1.buddyCalls
+    precondition(billed.count == 2 && billed.allSatisfy { $0.context?.size == 300 } && billed.compactMap(\.credit).reduce(0, +) == 0.75)
     precondition(codex("login", home: isolated).environment?["CODEX_HOME"] == isolated.path)
-    precondition(Usage.read(home: isolated).days.isEmpty)
-    let usage = Usage.read()
+    let missing = Core.read("codex", home: isolated).1
+    precondition(missing.days.isEmpty && missing.incomplete)
+    let (currentLimits, usage) = AISource.chatGPT.read(account: Usage.local)
     let totals = usage.projects(since: .distantPast)
+    precondition(usage.models(in: allTime).values.reduce(Tokens(), +).total == totals.values.reduce(Tokens(), +).total)
     print("projects", totals.count, "days", usage.days.count, "tokens", totals.values.reduce(Tokens(), +))
     precondition(!usage.incomplete)
-    let limits = try query()
+    guard let limits = currentLimits else { throw QueryError.unavailable }
     for window in limits.windows {
         precondition(window.remaining >= 0 && window.remaining <= 100)
         print(limits.planType ?? "?", window.label, percent(window.remaining), window.resetsAt.map { timestamp(Date(timeIntervalSince1970: $0)) } ?? "?")
     }
-    exit(0)
-}
-MainActor.assumeIsolated {
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    let monitor = Monitor()
-    app.delegate = monitor
-    withExtendedLifetime(monitor) { app.run() }
+} else {
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let monitor = Monitor()
+        app.delegate = monitor
+        withExtendedLifetime(monitor) { app.run() }
+    }
 }
 
