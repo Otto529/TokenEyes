@@ -2,33 +2,46 @@
 
 # TokenEyes
 
-[Download for macOS](https://github.com/Otto529/TokenEyes/releases/latest) · [简体中文](README.md) · [Build](docs/BUILD.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md)
+[Download for macOS](https://github.com/Otto529/TokenEyes/releases/latest) · [简体中文](README.md)
 
-TokenEyes shows local AI token usage in a native macOS window and menu bar panel. Pick a project and click a daily bar to see which models contributed to that day's total.
+Check AI quotas and reset times in the Mac menu bar. Open the main window to see how many tokens each project and model used on a given day.
 
-**v1.1.0 · Apple silicon · macOS 26 or later · Simplified Chinese interface · [MIT](LICENSE)**
+## Features
 
-## Install or upgrade
+TokenEyes opens with ChatGPT selected. Choose **添加+** in the sidebar to add another tool. You can then switch tools in the main window or menu bar panel.
 
-Quit any existing copy with ⌘Q. Download `TokenEyes-1.1.0-macOS-arm64.dmg` from [Releases](https://github.com/Otto529/TokenEyes/releases/latest), open it, drag TokenEyes into Applications and replace the previous copy. Launch it from Applications. The app is ad hoc signed and has not been notarized by Apple. macOS may block it. You can also [build from source](docs/BUILD.md). The prebuilt app needs no Rust installation. No Windows build is available yet.
-
-## Choose a source
-
-ChatGPT is selected by default. Use **添加+** to add a source.
-
-| Source | Available information |
+| Tool | What you can see |
 | --- | --- |
-| ChatGPT · Codex | Plan, remaining quota percentages, reset times and local tokens. Install ChatGPT in Applications and sign in to Codex with a ChatGPT account. |
-| Gemini · Antigravity | Gemini transcript counts. Quotas require a signed-in CLI that supports `agy usage --json`. |
-| Claude · Claude Code | Local token usage including cached input. Use `/usage` in Claude Code for subscription limits. |
-| Tencent · WorkBuddy | Tokens by model, credits consumed, latest session context usage and model reset time where recorded. |
+| ChatGPT · Codex | Switch accounts and check your plan, remaining quota percentage, reset countdown and local token usage. |
+| Gemini · Antigravity | See token counts from Gemini sessions. A signed-in Antigravity CLI that supports `agy usage --json` can also provide quotas and reset times. |
+| Claude Code | Review input, output and usage by model. Input includes cached tokens. For subscription limits, run `/usage` in Claude Code. |
+| Tencent WorkBuddy | See tokens and credits used by model, the latest session’s context usage and model reset time when available in local records. |
 
-Quota percentages cannot be converted directly to remaining tokens. Context usage is specific to a session. Codex filters sessions by account and user. Other sources can include several local accounts. Deleted logs, remote devices and incompatible log formats may leave gaps. TokenEyes does not report API billing.
+- **Filter by project and day.** Choose a project and the last 7 days, last 30 days or all history. Click a bar to see that day’s model breakdown. Click again to return to the full period.
+- **See exact counts.** Hover over a number or bar for details. Quota rings show the percentage remaining, which cannot be converted directly into a token balance.
+- **Refresh usage.** TokenEyes refreshes every five minutes. Press ⌘R to refresh now or ⌘1 to open the main window.
 
-## Explore usage and updates
+## Run on macOS
 
-- Choose 7 days, 30 days or all history. Hover over numbers or bars for exact values. Click a bar to narrow the model list to one day, then click again to clear it. Use the arrow keys to move between days.
-- The main window and menu bar share filters and follow system appearance. Usage refreshes every five minutes. Press ⌘R to refresh or ⌘1 to open the main window.
-- The app checks GitHub for stable releases daily by default. Open **设置** to disable or trigger checks. Green means no newer release was found. Red opens GitHub for a manual download. Gray means the status is unconfirmed. No update is downloaded or installed automatically.
+**Apple silicon · macOS 26 or later**
 
-See the [Rust core](core/), [Swift client](macOS/), [third-party notices](THIRD_PARTY_NOTICES.txt) and [contributing guide](CONTRIBUTING.md). Redact private information before opening an [issue](https://github.com/Otto529/TokenEyes/issues).
+### Install the app
+
+Download the DMG from the link above. Open it, drag TokenEyes into Applications and launch it there. Quit the previous version with ⌘Q before upgrading. The app is ad hoc signed and has not been notarized by Apple. macOS may block it.
+
+To check Codex quotas, install the ChatGPT desktop app in Applications and sign in to Codex with your ChatGPT account.
+
+### Run from source
+
+Install Xcode or Command Line Tools with the macOS 26 SDK or later, plus stable Rust and Cargo. Download and extract the source, then run these commands from the repository root. The first build downloads dependencies.
+
+```sh
+sh macOS/build.sh
+open TokenEyes.app
+```
+
+## Privacy
+
+TokenEyes processes session logs locally. Sign-in and quota requests contact the relevant providers. By default, the app checks GitHub for updates daily. You can disable this in **设置**. The check sends no account credentials, conversation content, project paths or usage data.
+
+[Read the full privacy notice · English / 中文](PRIVACY.md#english)

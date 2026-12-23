@@ -2,44 +2,46 @@
 
 # TokenEyes
 
-[下载 macOS 版](https://github.com/Otto529/TokenEyes/releases/latest) · [English](README.en.md) · [构建指南](docs/BUILD.md) · [隐私说明](PRIVACY.md) · [更新记录](CHANGELOG.md)
+[下载 macOS 版](https://github.com/Otto529/TokenEyes/releases/latest) · [English](README.en.md)
 
-TokenEyes 在 macOS 菜单栏和主窗口里展示 AI 工具的本机 Token 用量。选择一个项目，点击某天的柱子，就能看到那天用了哪些模型、每个模型消耗了多少 Token。
+在 Mac 菜单栏查看 AI 额度和重置时间，打开主窗口，按项目、日期和模型查看本机消耗的 Token。
 
-**v1.1.0 · Apple 芯片 · macOS 26 及以上 · 简体中文 · [MIT](LICENSE)**
+## 主要功能
 
-## 安装或升级
+默认显示 ChatGPT。点击左侧「添加+」添加其他工具，之后可以在主窗口和菜单栏面板中切换。
 
-1. 在 [GitHub Releases](https://github.com/Otto529/TokenEyes/releases/latest) 下载 `TokenEyes-1.1.0-macOS-arm64.dmg`。升级前按 ⌘Q 退出旧版。
-2. 双击 DMG，将 TokenEyes 拖到右侧的「应用程序」。升级时选择替换。
-3. 从「应用程序」启动。默认显示 ChatGPT，点击左侧「添加+」即可添加其他工具。使用预编译版无需安装 Rust。
+| 工具 | 可以查看的用量 |
+| --- | --- |
+| ChatGPT · Codex | 切换账号，查看套餐、剩余额度百分比、重置倒计时和本机 Token 用量。 |
+| Gemini · Antigravity | 查看 Gemini 会话用量。已登录且支持 `agy usage --json` 的 Antigravity CLI 还可提供额度和重置时间。 |
+| Claude Code | 查看输入、输出和各模型用量，输入含缓存。订阅额度可在 Claude Code 中用 `/usage` 查看。 |
+| 腾讯 WorkBuddy | 查看各模型的 Token 用量和消耗积分，以及最近会话的上下文占用和模型重置时间，以本机记录为准。 |
 
-安装包使用本地临时签名，未经过 Apple 公证，macOS 可能阻止打开。如果希望自己编译，请参考[构建指南](docs/BUILD.md)。当前没有 Windows 安装包。
+- **按项目和日期筛选**　选择项目，再切换近 7 天、近 30 天或全部记录。点击柱子查看当天各模型的用量，再点一次返回整个时段。
+- **查看精确数字**　鼠标悬停在数字或柱子上查看明细。额度圆环显示剩余比例，无法直接换算成剩余 Token 数。
+- **刷新用量**　每 5 分钟自动刷新。按 ⌘R 立即刷新，按 ⌘1 打开主窗口。
 
-## 支持的数据源
+## macOS 本地启动
 
-| 选择 | 可查看的数据 | 使用条件 |
-| --- | --- | --- |
-| ChatGPT · Codex | 套餐、额度剩余比例、重置时间和本机用量 | 将 ChatGPT 桌面版安装到「应用程序」，用 ChatGPT 账号登录 Codex |
-| Gemini · Antigravity | 含 Gemini 计数的本地记录、可用的 5 小时及周额度 | 额度查询需要已登录且支持 `agy usage --json` 的 Antigravity CLI |
-| Claude · Claude Code | 本机输入、输出、缓存和模型用量 | 需要本地 Claude Code 会话记录。订阅额度请在 Claude Code 中用 `/usage` 查看 |
-| 腾讯 · WorkBuddy | 模型用量、消耗积分、最近会话上下文占用和模型重置时间 | 依赖本地日志和 SQLite 记录。缺少积分时显示「未知」 |
+**Apple 芯片 · macOS 26 及以上**
 
-不同客户端版本可能使用不同的日志格式。Codex 按账号和用户标识筛选会话，其他来源可能合并多个本机账号。已删除的记录和其他设备上的用量不会自动补齐。应用不提供 API 账单查询。
+### 直接安装
 
-## 看懂用量
+下载并打开上方链接中的 DMG，将 TokenEyes 拖入「应用程序」，再从那里启动。升级前按 ⌘Q 退出旧版。安装包使用临时签名，未经 Apple 公证，macOS 可能阻止打开。
 
-- **圆环**显示账号额度剩余比例。大于 50% 为绿色，20% 到 50% 为黄色，低于 20% 为红色。剩余额度无法直接换算成剩余 Token 数。WorkBuddy 的上下文占用只代表最近会话。
-- **项目与模型**按本机记录统计。选择近 7 天、近 30 天或全部，图下按用量列出模型。点击柱子聚焦当天，再点一次恢复整个时段。左右方向键可以切换有记录的日期。
-- **数字与图表**支持悬停查看精确值。超过 100 万的数字使用 M 或 B 缩写。主窗口和菜单栏面板共享筛选条件，跟随系统深浅色外观。
-- **账号与刷新**可通过邮箱菜单切换 Codex 账号。每 5 分钟刷新用量，也可按 ⌘R 手动刷新。⌘1 打开主窗口。
+查询 Codex 额度时，请将 ChatGPT 桌面版安装在「应用程序」中，并使用 ChatGPT 账号登录 Codex。
 
-## 获取更新
+### 从源码启动
 
-默认每天向 GitHub 检查一次正式版，左下角「设置」可关闭或手动检查。绿点表示未发现更新，红点表示有新版本，灰点表示尚未确认。点击红点旁的提示打开 GitHub，手动下载并安装。TokenEyes 不会自动下载或替换应用。
+安装带 macOS 26 或更新 SDK 的 Xcode 或 Command Line Tools，以及稳定版 Rust 和 Cargo。下载并解压源码，在仓库根目录运行以下命令。首次运行需要联网获取依赖。
 
-## 开发与反馈
+```sh
+sh macOS/build.sh
+open TokenEyes.app
+```
 
-[共享 Rust 核心](core/) · [Swift 客户端](macOS/) · [贡献指南](CONTRIBUTING.md) · [第三方许可](THIRD_PARTY_NOTICES.txt)
+## 隐私说明
 
-在 [Issues](https://github.com/Otto529/TokenEyes/issues) 反馈时，请先隐藏邮箱、项目路径、用量及账号凭据。TokenEyes 是独立开源项目，与上述工具的提供方无隶属关系。
+会话记录在本机解析。登录和额度查询会连接相应服务。默认每天向 GitHub 检查一次版本，可在「设置」中关闭。检查请求不包含账号凭据、会话内容、项目路径或用量。
+
+[查看完整隐私说明 · 中文 / English](PRIVACY.md)
