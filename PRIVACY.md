@@ -2,28 +2,30 @@
 
 [返回首页](README.md) · [English summary](#english-summary)
 
-## 应用会读取什么
+## 本地读取
 
-| 位置 | 用途 |
+| 数据源 | 位置和用途 |
 | --- | --- |
-| `~/.codex/auth.json` | 从本机登录信息中读取邮箱、账号和用户标识，用于显示账号和匹配会话。 |
-| `~/.codex/sessions/` 与 `~/.codex/archived_sessions/` | 读取会话文件，使用会话 ID、工作目录、时间戳和 Token 计数计算项目及每日用量。 |
-| `~/Library/Application Support/TokenEyes/Accounts/` | 为额外登录的账号分别创建目录，供 Codex 保存文件形式的登录凭据和运行数据。 |
+| Codex | 从 `~/.codex/auth.json` 取得邮箱和账号、用户标识，匹配 `~/.codex/sessions/` 与 `archived_sessions/` 的会话。额外账号由 Codex 在 `~/Library/Application Support/TokenEyes/Accounts/` 的独立目录保存登录凭据和运行数据。 |
+| Antigravity | 读取 `~/.gemini/` 下 antigravity、antigravity-ide 和 antigravity-cli 的历史与会话日志，匹配项目及 Gemini 用量。 |
+| Claude Code | 读取 `~/.claude/projects/` 下的 JSONL，按消息标识去重并汇总输入、缓存和输出。 |
+| WorkBuddy | 读取 `~/.workbuddy/projects/` 下的 JSONL，只读查询 `~/.workbuddy/workbuddy.db` 中的上下文和积分数据。 |
 
-会话文件可能包含对话正文和代码。应用会在本机读取这些文件进行统计。项目名称来自目录名，悬停时可能显示完整路径。切换到额外账号后，历史统计仍取自本机默认的 Codex 会话目录。
+日志可能包含对话正文和代码。TokenEyes 在本机解析记录，界面显示账号、项目路径、模型、用量和时间等信息。Codex 以外的来源可能包含多个本机账号的记录。切换 Codex 账号不会改变其他客户端的登录。删除应用不会自动删除额外账号目录。
 
-## 网络和账号
+## 网络访问
 
-TokenEyes 通过 ChatGPT 桌面版内置的 Codex 命令行完成浏览器登录和额度查询。这些操作需要连接相关服务。TokenEyes 本身没有配置独立的遥测后端，也没有上传本地会话文件的功能。
+- Codex 登录和额度查询通过本机 Codex 命令行连接相关服务。Gemini 额度查询通过本机 Antigravity CLI 执行。
+- 默认每天请求 GitHub 公开仓库 Otto529/TokenEyes 的最新正式版本标签。可在左下角「设置」关闭自动检查，也可以手动检查。GitHub 能看到常规网络请求信息，例如 IP 地址和 User-Agent。请求不附带账号凭据、项目路径、Token 用量或会话正文。
+- 本机偏好设置保存已添加的数据源、当前选择、自动检查开关、上次成功检查时间和版本标签。点击更新链接后由浏览器打开 GitHub。应用不会自动下载或安装更新。
+- TokenEyes 没有独立的遥测后端，也不会上传原始会话文件。
 
-账号凭据由 Codex 管理。退出或删除 TokenEyes.app 后，额外账号目录仍可能保留。处理登录数据前请确认目录对应的账号，避免误删默认 Codex 的凭据或会话。
+## 反馈前请脱敏
 
-## 反馈时如何保护信息
-
-不要上传 `auth.json`、原始 JSONL、API Key、访问令牌或完整的账号目录。分享截图时遮盖邮箱、项目名称、路径和用量。构建自检会打印本机用量及套餐信息，提交日志前请先脱敏。
+请勿提交登录文件、API Key、令牌、原始会话或数据库。截图中请遮盖邮箱、项目名称、路径和用量。自检输出包含真实统计及套餐信息，分享前请检查。
 
 ## English summary
 
-TokenEyes reads local Codex authentication metadata and session files to match accounts and calculate usage. These files may contain credentials, prompts and code. Additional accounts use separate file-based Codex homes under Application Support. Removing the app may leave those directories in place.
+TokenEyes parses local logs for Codex, Gemini in Antigravity, Claude Code and WorkBuddy. It reads WorkBuddy's SQLite database in read-only mode. Logs may contain messages or code. Codex sessions are matched to account and user IDs. Other sources may include multiple local accounts. Extra Codex profiles can persist after uninstall.
 
-Sign-in and quota checks use the Codex executable bundled with ChatGPT and require network access. Local session statistics are computed on the Mac. Never attach credentials, raw sessions or unredacted logs to a public report.
+Codex and Antigravity CLI requests may contact their providers. The optional daily GitHub check requests the latest public release tag without attaching user accounts, prompts, project paths or usage data. GitHub receives ordinary network metadata. Downloads are manual. No independent telemetry backend is configured. Never post raw logs, credentials or unredacted diagnostics.
