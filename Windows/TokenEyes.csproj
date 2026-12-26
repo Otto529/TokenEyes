@@ -9,7 +9,7 @@
     <Version>1.2.0</Version>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="../THIRD_PARTY_NOTICES.txt;../LICENSE;README.md" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../docs/THIRD_PARTY_NOTICES.txt;../LICENSE;../README.md" CopyToPublishDirectory="PreserveNewest" />
     <Compile Remove="Checks/**/*.cs" />
     <Resource Include="../docs/icon.png" Link="icon.png" />
   </ItemGroup>
