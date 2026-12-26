@@ -4,6 +4,10 @@
 
 ## 中文
 
+### Windows v1.2.0
+
+Windows 版在本机读取登录信息和会话记录，使用日志中的额度快照，不发起在线额度查询。设置及按邮箱哈希区分的 Pro 显示倍数保存在 `%LOCALAPPDATA%\TokenEyes`，卸载后保留。默认每天向 GitHub 检查正式版本，可在设置中关闭。检查请求不包含邮箱、日志和用量。详见 [Windows 说明](Windows/README.md)。
+
 ### 本机数据
 
 TokenEyes 在 Mac 上读取并解析所选工具的记录。会话文件可能包含对话和代码。应用使用其中的时间、工作目录、模型和用量数据生成统计，不会上传原始会话文件。
@@ -30,6 +34,10 @@ Codex 按账号和用户标识区分会话。其他工具的统计可能包含�
 请遮盖邮箱、项目名、路径、套餐和用量。自检结果也可能包含这些信息。请勿公开登录文件、API 密钥、访问令牌、原始会话或数据库。
 
 ## English
+
+### Windows v1.2.0
+
+Windows reads local account and usage records. Quotas come from local snapshots. Settings and optional Pro display preferences keyed by email hash remain in the local TokenEyes settings folder after uninstall. Daily GitHub update checks can be disabled and do not include email, logs or usage.
 
 ### Data on your Mac
 
