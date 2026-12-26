@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>TokenEyes.ico</ApplicationIcon>
+    <Version>1.2.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../THIRD_PARTY_NOTICES.txt;../LICENSE;README.md" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Remove="Checks/**/*.cs" />
+    <Resource Include="../docs/icon.png" Link="icon.png" />
+  </ItemGroup>
+  <Import Project="Core.targets" />
+</Project>

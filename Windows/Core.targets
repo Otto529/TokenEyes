@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <PlatformTarget>x64</PlatformTarget>
+    <CoreDir>$(MSBuildThisFileDirectory)..\core</CoreDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(CoreDir)\target\release\tokeneyes_core.dll" Link="tokeneyes_core.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildRustCore" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="$(CoreDir)" Command="cargo build --locked --release --target-dir target" />
+  </Target>
+</Project>
