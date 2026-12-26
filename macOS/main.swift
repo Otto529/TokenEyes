@@ -22,7 +22,20 @@ struct Limits: Decodable {
     }
     let planType: String?
     let primary, secondary: Window?
+    var recordedAt: Date?
+    var snapshotNote: String? { recordedAt.map { "额度快照 · " + timestamp($0) } }
     var windows: [Window] { [primary, secondary].compactMap { $0 } }
+}
+
+func planLabel(_ raw: String?) -> String? {
+    guard let plan = raw?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+    switch plan.lowercased().filter({ !"_ -$".contains($0) }) {
+    case "", "unknown": return nil
+    case "prolite", "pro100", "pro10x", "pro10×": return "Pro10×"
+    case "pro", "pro200", "pro20x", "pro20×": return "Pro20×"
+    case "promax", "pro500", "pro50x", "pro50×": return "Pro50×"
+    default: return plan.capitalized
+    }
 }
 
 enum QueryError: Error { case unavailable }
@@ -107,7 +120,8 @@ struct Dashboard: View {
                 Text(source.rawValue).font(.headline)
             }
             Spacer()
-            Text([source.tool, limits?.planType?.capitalized].compactMap { $0 }.joined(separator: " "))
+            Text([source.tool, usage.plan].compactMap { $0 }.joined(separator: " "))
+                .lineLimit(1).layoutPriority(1)
                 .font(.callout.bold()).padding(.horizontal, 12).padding(.vertical, 6)
                 .glassEffect(.regular.tint(.mint.opacity(0.14)), in: Capsule())
             if !home {
@@ -126,7 +140,8 @@ struct Dashboard: View {
 
     var footer: some View {
             HStack(spacing: 16) {
-                Text(loading ? "正在更新…" : updated.map { "更新于 " + timestamp($0) } ?? "未更新")
+                let prefix = limits?.recordedAt == nil ? "更新于 " : "本机读取于 "
+                Text(loading ? "正在更新…" : updated.map { prefix + timestamp($0) } ?? "未更新")
                     .foregroundStyle(.secondary).font(.caption)
                 Spacer()
                 Button(action: refresh) { Label("刷新", systemImage: "arrow.clockwise") }
@@ -212,7 +227,7 @@ struct Dashboard: View {
         Updates.shared.checkIfDue()
         Timer.scheduledTimer(timeInterval: 3600, target: Updates.shared,
                              selector: #selector(Updates.checkIfDue), userInfo: nil, repeats: true)
-        refresh()
+        select(current)
         showHome()
         Timer.scheduledTimer(timeInterval: 300, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
     }
@@ -251,7 +266,7 @@ struct Dashboard: View {
         message = nil
         limits = nil
         updated = nil
-        usage = source == .chatGPT ? Usage(email: Core.email(home) ?? "未登录") : Usage()
+        usage = source == .chatGPT ? Core.read("identity", profile: home).1 : Usage()
         refresh()
     }
 
@@ -347,8 +362,9 @@ struct Dashboard: View {
         button.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "TokenEyes")
         button.target = self
         button.action = #selector(toggle)
-        button.title = limits?.windows.first.map { " " + percent($0.remaining) } ?? (loading ? " …" : source == .chatGPT ? " !" : " " + source.menuName)
-        button.toolTip = source.tool + (limits?.windows.first.map { " · " + $0.label + "额度剩余" } ?? " · 用量概览")
+        let note = limits?.snapshotNote
+        button.title = limits?.windows.first.map { (note == nil ? " " : " ◷ ") + percent($0.remaining) } ?? (loading ? " …" : source == .chatGPT ? " !" : " " + source.menuName)
+        button.toolTip = source.tool + (limits?.windows.first.map { " · " + $0.label + "额度剩余" } ?? " · 用量概览") + (note.map { " · " + $0 } ?? "")
         let screen = button.window?.screen ?? NSScreen.main
         let available = screen.map { min($0.visibleFrame.maxY, $0.frame.maxY - $0.safeAreaInsets.top) - $0.visibleFrame.minY } ?? 760
         let dashboard = Dashboard(source: source, enabled: enabled, choose: { [weak self] in self?.choose($0) },
@@ -371,6 +387,11 @@ struct Dashboard: View {
 }
 
 if CommandLine.arguments.contains("--check") {
+    for (plan, label) in [("plus", "Plus"), ("go", "Go"), ("prolite", "Pro10×"),
+                          ("pro_100", "Pro10×"), ("Pro $200", "Pro20×"), ("pro-500", "Pro50×"),
+                          ("pro", "Pro20×"), ("promax", "Pro50×"), ("team", "Team")] {
+        precondition(planLabel(plan) == label)
+    }
     for (used, color) in [(49.9, Color.green), (50, .yellow), (80, .yellow), (80.1, .red), (100, .red)] {
         let window = Limits.Window(usedPercent: used, windowDurationMins: nil, resetsAt: nil)
         precondition(window.ringColor == color)
@@ -452,6 +473,27 @@ if CommandLine.arguments.contains("--check") {
     precondition(codex("login", home: isolated).environment?["CODEX_HOME"] == isolated.path)
     let missing = Core.read("codex", home: isolated).1
     precondition(missing.days.isEmpty && missing.incomplete)
+    let profile = isolated.appendingPathComponent(".codex")
+    let sessions = profile.appendingPathComponent("sessions")
+    try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+    let claims = #"{"email":"test@example.org","https://api.openai.com/auth":{"chatgpt_user_id":"user","chatgpt_plan_type":"prolite"}}"#
+    let body = Data(claims.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    let auth = #"{"tokens":{"account_id":"account","id_token":"x.\#(body).x"}}"#
+    try auth.write(to: profile.appendingPathComponent("auth.json"), atomically: true, encoding: .utf8)
+    let noLogs = Core.read("codex", home: isolated)
+    precondition(noLogs.0 == nil && noLogs.1.plan == "Pro10×")
+    let log = #"""
+    {"type":"session_meta","payload":{"creator_account_id":"account","creator_user_id":"user","id":"session","cwd":"demo"}}
+    {"timestamp":"2026-01-01T12:00:00Z","payload":{"type":"token_count","rate_limits":{"plan_type":"plus","primary":{"used_percent":32,"window_minutes":300}}}}
+    {"timestamp":"2025-12-31T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12}}}}
+    """#
+    try log.write(to: sessions.appendingPathComponent("one.jsonl"), atomically: true, encoding: .utf8)
+    let foreign = log.replacingOccurrences(of: #""account""#, with: #""other""#)
+        .replacingOccurrences(of: "2026-01-01", with: "2026-01-02")
+    try foreign.write(to: sessions.appendingPathComponent("foreign.jsonl"), atomically: true, encoding: .utf8)
+    let offline = Core.read("codex", home: isolated)
+    precondition(offline.1.plan == "Pro10×" && offline.0?.primary?.remaining == 68)
+    precondition(offline.0?.recordedAt == Date(timeIntervalSince1970: 1767268800))
     let (currentLimits, usage) = AISource.chatGPT.read(account: Usage.local)
     let totals = usage.projects(since: .distantPast)
     precondition(usage.models(in: allTime).values.reduce(Tokens(), +).total == totals.values.reduce(Tokens(), +).total)
@@ -460,7 +502,7 @@ if CommandLine.arguments.contains("--check") {
     guard let limits = currentLimits else { throw QueryError.unavailable }
     for window in limits.windows {
         precondition(window.remaining >= 0 && window.remaining <= 100)
-        print(limits.planType ?? "?", window.label, percent(window.remaining), window.resetsAt.map { timestamp(Date(timeIntervalSince1970: $0)) } ?? "?")
+        print(usage.plan ?? "?", limits.snapshotNote ?? "实时额度", window.label, percent(window.remaining), window.resetsAt.map { timestamp(Date(timeIntervalSince1970: $0)) } ?? "?")
     }
 } else {
     MainActor.assumeIsolated {

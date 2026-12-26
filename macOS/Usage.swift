@@ -26,6 +26,7 @@ struct Tokens: Decodable {
 
 struct Usage {
     var email = "账号信息不可用"
+    var plan: String?
     var days: [Date: [String: Tokens]] = [:]
     var byModel: [Date: [String: [String: Tokens]]] = [:]
     var incomplete = false
@@ -215,6 +216,10 @@ struct Home: View {
 
     @ViewBuilder private var quota: some View {
         if let limits = dashboard.limits, !limits.windows.isEmpty {
+            if let note = limits.snapshotNote {
+                Label(note, systemImage: "clock.arrow.circlepath")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             HStack(spacing: compact ? 8 : 12) {
                 ForEach(limits.windows.indices, id: \.self) { i in
                     let window = limits.windows[i]
@@ -248,7 +253,7 @@ struct Home: View {
         } else if dashboard.loading {
             ProgressView("正在查询 " + dashboard.source.tool + "…").frame(height: 100)
         } else if dashboard.source == .chatGPT {
-            Text(dashboard.limits == nil ? "查询失败，请检查网络和 Codex 登录状态" : "当前账号未提供额度").frame(height: 140)
+            Text("未获取到实时额度，当前账号暂无本地额度记录。").frame(height: 140)
         } else {
             VStack(alignment: .leading, spacing: 7) {
                 Label(dashboard.source.tool + " · 本机用量", systemImage: dashboard.source.symbol).font(.headline)

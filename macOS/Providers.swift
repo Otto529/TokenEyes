@@ -67,8 +67,21 @@ enum Core {
             let projects: [String: Tokens]
             let models: [String: [String: Tokens]]
         }
+        struct LogLimits: Decodable {
+            let limits: Limits
+
+            init(from decoder: Decoder) throws {
+                var pair = try decoder.unkeyedContainer()
+                let date = try pair.decode(Date.self)
+                var value = try pair.decode(Limits.self)
+                value.recordedAt = date
+                limits = value
+            }
+        }
         let email: String?
+        let planType: String?
         let limits: Limits?
+        let logLimits: LogLimits?
         let days: [String: Day]
         let buddyCalls: [BuddyCall]
         let incomplete: Bool
@@ -95,7 +108,10 @@ enum Core {
         guard let snapshot = request(source, home: home, profile: profile, cli: cli) else {
             return (nil, Usage(incomplete: true))
         }
-        var usage = Usage(email: snapshot.email ?? "账号信息不可用", incomplete: snapshot.incomplete,
+        let limits = snapshot.limits ?? snapshot.logLimits?.limits
+        let plan = planLabel(snapshot.limits?.planType) ?? planLabel(snapshot.planType)
+            ?? planLabel(snapshot.logLimits?.limits.planType)
+        var usage = Usage(email: snapshot.email ?? "账号信息不可用", plan: plan, incomplete: snapshot.incomplete,
                           buddyCalls: snapshot.buddyCalls)
         let format = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
         for (key, values) in snapshot.days {
@@ -103,6 +119,6 @@ enum Core {
             usage.days[day] = values.projects
             usage.byModel[day] = values.models
         }
-        return (snapshot.limits, usage)
+        return (limits, usage)
     }
 }

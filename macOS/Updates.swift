@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor final class Updates: NSObject, ObservableObject {
     static let shared = Updates()
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0"
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.0"
     static let releases = URL(string: "https://github.com/Otto529/TokenEyes/releases/latest")!
 
     enum Status: String {
