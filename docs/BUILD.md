@@ -1,6 +1,10 @@
 # 构建 TokenEyes / Build TokenEyes
 
-## 环境
+## Windows x64
+
+请参阅 [Windows 构建与测试步骤](../Windows/README.md#从源码构建)。See the [Windows build instructions](../Windows/README.md).
+
+## macOS 环境
 
 在 Apple 芯片 Mac 上使用带 macOS 26 或更新 SDK 的 Xcode 或 Command Line Tools。应用使用系统自带的 SwiftUI、AppKit 和 Charts。编译和安装应用都不需要 Python。只有制作 DMG 时会用到 Python 和 dmgbuild。
 
