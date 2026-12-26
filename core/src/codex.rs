@@ -8,6 +8,7 @@ pub(super) struct Identity {
     account: String,
     user: String,
     pub email: String,
+    pub plan: Option<String>,
 }
 
 // Local metadata for matching sessions only. Authentication stays with Codex.
@@ -31,6 +32,9 @@ pub(super) fn identity(profile: &Path) -> Option<Identity> {
             .as_str()?
             .into(),
         email: claims["email"].as_str()?.into(),
+        plan: claims["https://api.openai.com/auth"]["chatgpt_plan_type"]
+            .as_str()
+            .map(str::to_owned),
     })
 }
 
@@ -70,6 +74,17 @@ pub(super) fn read(root: &Path, identity: &Identity, out: &mut Snapshot) {
                 if event["type"] == "turn_context" {
                     model = p["model"].as_str().unwrap_or_default().into();
                 } else if p["type"] == "token_count" {
+                    if out.limits.is_none() && p["rate_limits"].is_object() {
+                        if let Some(date) = timestamp(&event["timestamp"]) {
+                            let at = date.timestamp();
+                            if out.log_limits.as_ref().is_none_or(|(last, _)| at >= *last) {
+                                if let Some(limits) = super::quota::parse_limits(&p["rate_limits"])
+                                {
+                                    out.log_limits = Some((at, limits));
+                                }
+                            }
+                        }
+                    }
                     let t = &p["info"]["total_token_usage"];
                     if t.is_null() {
                         return true;

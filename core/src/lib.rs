@@ -60,7 +60,11 @@ struct Day {
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
     email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan_type: Option<String>,
     limits: Option<quota::Limits>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_limits: Option<(i64, quota::Limits)>,
     days: BTreeMap<String, Day>,
     buddy_calls: Vec<workbuddy::Call>,
     incomplete: bool,
@@ -123,6 +127,7 @@ impl Snapshot {
                     }
                 }
                 result.email = Some(identity.email);
+                result.plan_type = identity.plan;
             }
             Source::Claude => transcripts::read(home, false, &mut result),
             Source::Gemini => {
@@ -255,6 +260,8 @@ mod tests {
         fs::write(profile.join("auth.json"), auth.to_string()).unwrap();
         let log = r#"{"type":"session_meta","payload":{"creator_account_id":"account","creator_user_id":"user","id":"session","cwd":"demo"}}
 {"type":"turn_context","payload":{"model":"a"}}
+{"timestamp":"2026-01-01T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":32,"window_minutes":300}}}}
+{"timestamp":"2025-12-31T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12}}}}
 {"timestamp":"2026-01-01T12:00:00.123Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":9,"output_tokens":1,"total_tokens":10}}}}
 {"type":"turn_context","payload":{"model":"b"}}
 {"timestamp":"2026-01-01T12:00:00.456Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":11,"output_tokens":2,"total_tokens":13}}}}
@@ -284,6 +291,10 @@ mod tests {
         let snap: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(snap["email"], "test@example.org");
         assert_eq!(snap["incomplete"], false);
+        assert!(snap["limits"].is_null());
+        assert_eq!(snap["logLimits"][0], 1767268800);
+        assert_eq!(snap["logLimits"][1]["primary"]["usedPercent"], 32.0);
+        assert_eq!(snap["logLimits"][1]["primary"]["windowDurationMins"], 300);
         let day = snap["days"].as_object().unwrap().values().next().unwrap();
         assert_eq!(
             day["projects"]["demo"],

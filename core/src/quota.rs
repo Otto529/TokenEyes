@@ -13,6 +13,7 @@ use std::{
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Limits {
+    #[serde(alias = "plan_type")]
     plan_type: Option<String>,
     primary: Option<Window>,
     secondary: Option<Window>,
@@ -21,9 +22,27 @@ pub(super) struct Limits {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Window {
+    #[serde(alias = "used_percent")]
     used_percent: f64,
+    #[serde(alias = "window_minutes")]
     window_duration_mins: Option<i64>,
+    #[serde(alias = "resets_at")]
     resets_at: Option<f64>,
+}
+
+pub(super) fn parse_limits(value: &Value) -> Option<Limits> {
+    let result: Limits = serde_json::from_value(value.clone()).ok()?;
+    if result.primary.is_none() && result.secondary.is_none() {
+        return None;
+    }
+    for window in [&result.primary, &result.secondary].into_iter().flatten() {
+        if !(0.0..=100.0).contains(&window.used_percent)
+            || window.resets_at.is_some_and(|v| !(0.0..=1e11).contains(&v))
+        {
+            return None;
+        }
+    }
+    Some(result)
 }
 
 fn run(
@@ -107,16 +126,7 @@ pub(super) fn codex(cli: &Path, profile: &Path, custom: bool) -> Option<Limits> 
                 if id == 0 {
                     break;
                 }
-                let result: Limits =
-                    serde_json::from_value(msg["result"]["rateLimits"].clone()).ok()?;
-                for window in [&result.primary, &result.secondary].into_iter().flatten() {
-                    if !(0.0..=100.0).contains(&window.used_percent)
-                        || window.resets_at.is_some_and(|v| !(0.0..=1e11).contains(&v))
-                    {
-                        return None;
-                    }
-                }
-                return Some(result);
+                return parse_limits(&msg["result"]["rateLimits"]);
             }
         }
         None
